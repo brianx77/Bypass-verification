@@ -1,0 +1,125 @@
+// ==UserScript==
+// @name         Bypass verification
+// @namespace    http://tampermonkey.net/
+// @version      0.2
+// @description  1
+// @author       Brian
+// @match        https://oa.microvideo.cn/*
+// @grant        none
+// @run-at       document-start
+// @license MIT
+// @downloadURL https://update.greasyfork.org/scripts/532432/Bypass%20verification.user.js
+// @updateURL https://update.greasyfork.org/scripts/532432/Bypass%20verification.meta.js
+// ==/UserScript==
+
+(function () {
+  "use strict";
+
+  const TARGET_URL = "127.0.0.1:50018";
+
+  // 创建模拟响应
+  function createMockResponse() {
+    return {
+      result: window.be.encode(
+        JSON.stringify({
+          data: [{ UserNo: window._t.lvdunUserNo }],
+        })
+      ),
+    };
+  }
+
+  // 调用成功处理器并完成加载状态
+  function handleMockResponse() {
+    if (typeof window.localHandler === "function") {
+      console.log("[Bypass] Calling success handler with mock response");
+      window.localHandler(createMockResponse());
+    }
+
+    // 完成加载状态
+    window.z?.done?.();
+    window.kt?.commit?.("loading/OPPEN_LOADING", { show: false });
+  }
+
+  // 拦截 script 元素创建
+  const originalCreateElement = document.createElement;
+  document.createElement = function (tagName) {
+    const element = originalCreateElement.apply(document, arguments);
+
+    if (tagName.toLowerCase() === "script") {
+      const originalSrcSetter = Object.getOwnPropertyDescriptor(
+        HTMLScriptElement.prototype,
+        "src"
+      ).set;
+
+      Object.defineProperty(element, "src", {
+        set: function (value) {
+          if (value?.includes(TARGET_URL)) {
+            console.log(
+              "[Bypass] Intercepted local verification request:",
+              value
+            );
+            originalSrcSetter.call(this, value);
+
+            setTimeout(() => {
+              this.onerror = () => {
+                console.log("[Bypass] Prevented redirect to 403 page");
+                handleMockResponse();
+                return true;
+              };
+
+              this.onload = () => {
+                console.log("[Bypass] Script loaded, ensuring mock response");
+                setTimeout(handleMockResponse, 100);
+              };
+            }, 0);
+
+            return;
+          }
+
+          originalSrcSetter.call(this, value);
+        },
+        get: function () {
+          return Object.getOwnPropertyDescriptor(
+            HTMLScriptElement.prototype,
+            "src"
+          ).get.call(this);
+        },
+      });
+    }
+
+    return element;
+  };
+
+  // 拦截 AJAX 请求
+  const originalAjax = window.ve?.ajax;
+  if (originalAjax) {
+    window.ve.ajax = function (options) {
+      if (options.url?.includes(TARGET_URL)) {
+        console.log("[Bypass] Intercepted AJAX request to local service");
+
+        if (typeof options.success === "function") {
+          setTimeout(() => options.success(createMockResponse()), 50);
+        }
+        return;
+      }
+
+      return originalAjax.apply(this, arguments);
+    };
+  }
+
+  // 全局错误处理
+  window.addEventListener(
+    "error",
+    (event) => {
+      if (event.target?.src?.includes(TARGET_URL)) {
+        console.log("[Bypass] Caught error event for local service script");
+        event.preventDefault();
+        event.stopPropagation();
+        return true;
+      }
+    },
+    true
+  );
+
+  console.log("[Bypass] Local verification bypass script initialized");
+})();
